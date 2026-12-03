@@ -48,7 +48,7 @@ def main():
                 print(f"[FALHA] {lote}: {len(linhas)} de {len(arqs)} jobs foram carregados")
                 falhas += 1
             for r in linhas:
-                nome = os.path.basename(r["nome"]).replace(lote + "_", "", 1)
+                nome = os.path.basename(r["nome"]).replace(lote + "_", "", 1) if sem_dir else os.path.basename(r["nome"])
                 chave = f"tests/lotes/{lote}/{nome}"
                 ok = r["estado"] == "FINALIZADO" and int(r["instrucoes"]) == esperado.get(chave, -1)
                 if not ok:

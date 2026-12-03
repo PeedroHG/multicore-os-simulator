@@ -507,8 +507,6 @@ def exportar_para_artigo(saida, artigo, grade, baseline):
     tabelas.mkdir(parents=True, exist_ok=True)
     copiadas = 0
     for pdf in sorted(saida.glob("fig_e*.pdf")):
-        if pdf.name.startswith("fig_e4"):
-            continue            # a figura do E4 e da Pessoa 2 e fica em artigo/
         shutil.copy2(pdf, figuras / pdf.name)
         copiadas += 1
     escritas = []
