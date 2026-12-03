@@ -46,7 +46,7 @@ Este documento reflete fielmente as decisões de projeto e contratos globais fec
 - [x] Redigir a seção de **Arquitetura Multicore e Modelo de Execução Lockstep**.
 - [x] Descrever a estrutura do **PCB** e a semântica da **Troca de Contexto**.
 - [x] Elaborar o **Fluxograma Geral do Sistema** (Ciclo de Vida de Processos e Laço do Kernel).
-- [ ] Analisar e discutir os dados do **Experimento E1** (Speedup $S(n)$, Eficiência Paralela $E(n)$ e Throughput global variando $n \in \{1, 2, 4, 8\}$). *(Aguardando execução dos benchmarks finais com os lotes da equipe)*
+- [x] Analisar e discutir os dados do **Experimento E1** (Speedup $S(n)$, Eficiência Paralela $E(n)$ e Throughput global variando $n \in \{1, 2, 4, 8\}$).
 
 ---
 
@@ -106,43 +106,43 @@ Este documento reflete fielmente as decisões de projeto e contratos globais fec
 ## 👤 Igor Peixoto (Políticas de Escalonamento e Preempção)
 
 ### Fase 1: Interfaces do Escalonador & Parser de Diretivas (até 08/11)
-- [ ] Criar `src/scheduler.hpp` com design desacoplado (política pura, sem laço próprio):
-  - [ ] Enums: `enum class Politica { FCFS, SJN, RR, PRIORIDADE }` e `enum class Modo { NAO_PREEMPTIVO, PREEMPTIVO }`.
-  - [ ] Assinaturas de métodos: `admitir(PCB*, tick)`, `proximo(tick)`, `devolver(PCB*, tick)`, `devePreemptar(PCB&)`, `envelhecer(tick)`, `vazio()`.
-- [ ] Atualizar `loader/parser.cpp` e `loader/clock_types.hpp` (`JobData`):
-  - [ ] Adicionar suporte às diretivas opcionais `.priority N` e `.estimate N` sem corromper a decodificação hexadecimal de instruções.
-- [ ] Implementar a ferramenta de perfilamento (`--perfil`):
-  - [ ] Executa cada job isoladamente (1 core, memória infinita) e relata a contagem real de instruções executadas para usar como `.estimate`.
+- [x] Criar `src/scheduler.hpp` com design desacoplado (política pura, sem laço próprio):
+  - [x] Enums: `enum class Politica { FCFS, SJN, RR, PRIORIDADE }` e `enum class Modo { NAO_PREEMPTIVO, PREEMPTIVO }`.
+  - [x] Assinaturas de métodos: `admitir(PCB*, tick)`, `proximo(tick)`, `devolver(PCB*, tick)`, `devePreemptar(PCB&)`, `envelhecer(tick)`, `vazio()`.
+- [x] Atualizar `loader/parser.cpp` e `loader/clock_types.hpp` (`JobData`):
+  - [x] Adicionar suporte às diretivas opcionais `.priority N` e `.estimate N` sem corromper a decodificação hexadecimal de instruções.
+- [x] Implementar a ferramenta de perfilamento (`--perfil`):
+  - [x] Executa cada job isoladamente (1 core, memória infinita) e relata a contagem real de instruções executadas para usar como `.estimate`.
 
 ### Fase 2: Implementação dos 4 Algoritmos e Semântica de Modos (até 22/11)
-- [ ] Implementar `src/scheduler.cpp` segundo a matriz semântica oficial:
-  - [ ] **FCFS:** Fila por ordem de chegada/ID do processo. No modo preemptivo com quantum, volta ao fim da fila (equivale ao RR).
-  - [ ] **SJN / SRTF:** Menor tempo estimado de execução. No modo preemptivo, opera como SRTF (reavaliação do tempo restante a cada fim de quantum).
-  - [ ] **Round Robin (RR):** Fila circular com quantum $Q$ de ciclos úteis de execução. No modo não-preemptivo ($Q=\infty$), equivale ao FCFS.
-  - [ ] **Escalonamento por Prioridade + Aging:** Fila ordenada por prioridade decrescente (maior valor = maior prioridade). Implementar técnica de envelhecimento (*aging*): a cada intervalo `--aging` ciclos esperando na fila, incrementa a prioridade efetiva em +1 para prevenir inanição (*starvation*). Desempate por menor PID.
-- [ ] Regra estrita de admissão:
-  - [ ] Admissão em lote fechado: todos os jobs do lote são admitidos em $t=0$; proibida inserção posterior durante a simulação.
-- [ ] Implementar verificação de preempção:
-  - [ ] Disparada na fronteira entre instruções quando `quantumUsado >= quantum` (ou quando a prioridade efetiva de um processo na fila superar a do processo em execução no modo com preempção).
+- [x] Implementar `src/scheduler.cpp` segundo a matriz semântica oficial:
+  - [x] **FCFS:** Fila por ordem de chegada/ID do processo. No modo preemptivo com quantum, volta ao fim da fila (equivale ao RR).
+  - [x] **SJN / SRTF:** Menor tempo estimado de execução. No modo preemptivo, opera como SRTF (reavaliação do tempo restante a cada fim de quantum).
+  - [x] **Round Robin (RR):** Fila circular com quantum $Q$ de ciclos úteis de execução. No modo não-preemptivo ($Q=\infty$), equivale ao FCFS.
+  - [x] **Escalonamento por Prioridade + Aging:** Fila ordenada por prioridade decrescente (maior valor = maior prioridade). Implementar técnica de envelhecimento (*aging*): a cada intervalo `--aging` ciclos esperando na fila, incrementa a prioridade efetiva em +1 para prevenir inanição (*starvation*). Desempate por menor PID.
+- [x] Regra estrita de admissão:
+  - [x] Admissão em lote fechado: todos os jobs do lote são admitidos em $t=0$; proibida inserção posterior durante a simulação.
+- [x] Implementar verificação de preempção:
+  - [x] Disparada na fronteira entre instruções quando `quantumUsado >= quantum` (ou quando a prioridade efetiva de um processo na fila superar a do processo em execução no modo com preempção).
 
 ### Fase 3: Integração e Validação (até 29/11)
-- [ ] Integrar o despachante com o `Kernel` da **Pessoa 1**:
-  - [ ] Núcleos livres solicitam o próximo processo via `scheduler.proximo()`.
-  - [ ] Preempções devolvem o processo à fila de prontos via `scheduler.devolver()`.
-- [ ] Criar suíte de testes em `tests/test_scheduler.cpp`:
-  - [ ] Ordem de conclusão em FCFS vs SJN.
-  - [ ] Validação do Oráculo SPT (SJN minimizando o Tempo Médio de Retorno no lote estático).
-  - [ ] Preempção periódica do RR e alternância justa de processos.
-  - [ ] Eficácia do mecanismo de *aging* na prevenção de *starvation*.
-  - [ ] Teste formal das equivalências teóricas: FCFS-P $\equiv$ RR-P e RR-NP $\equiv$ FCFS-NP.
+- [x] Integrar o despachante com o `Kernel` da **Pessoa 1**:
+  - [x] Núcleos livres solicitam o próximo processo via `scheduler.proximo()`.
+  - [x] Preempções devolvem o processo à fila de prontos via `scheduler.devolver()`.
+- [x] Criar suíte de testes em `tests/test_scheduler.cpp`:
+  - [x] Ordem de conclusão em FCFS vs SJN.
+  - [x] Validação do Oráculo SPT (SJN minimizando o Tempo Médio de Retorno no lote estático).
+  - [x] Preempção periódica do RR e alternância justa de processos.
+  - [x] Eficácia do mecanismo de *aging* na prevenção de *starvation*.
+  - [x] Teste formal das equivalências teóricas: FCFS-P $\equiv$ RR-P e RR-NP $\equiv$ FCFS-NP.
 
 ### Fase 4: Artigo IEEE & Análise de Resultados (até 05/12)
-- [ ] Redigir a seção de **Metodologia de Escalonamento de Tarefas**.
-- [ ] Documentar a tabela de **Semântica Política × Modo** (justificando o comportamento em lote estático e o *aging*).
-- [ ] Escrever os **Pseudocódigos Formais dos 4 Escalonadores** (requisito obrigatório da especificação).
-- [ ] Analisar e discutir os dados dos experimentos:
-  - [ ] **Experimento E2:** Comparativo das 4 políticas nos modos Não-Preemptivo e Preemptivo (TME e TMR).
-  - [ ] **Experimento E3:** Impacto do tamanho do quantum $Q \in \{2, 5, 10, 20, 50, 100\}$ e a sobrecarga gerada pelas trocas de contexto.
+- [x] Redigir a seção de **Metodologia de Escalonamento de Tarefas**.
+- [x] Documentar a tabela de **Semântica Política × Modo** (justificando o comportamento em lote estático e o *aging*).
+- [x] Escrever os **Pseudocódigos Formais dos 4 Escalonadores** (requisito obrigatório da especificação).
+- [x] Analisar e discutir os dados dos experimentos:
+  - [x] **Experimento E2:** Comparativo das 4 políticas nos modos Não-Preemptivo e Preemptivo (TME e TMR).
+  - [x] **Experimento E3:** Impacto do tamanho do quantum $Q \in \{2, 5, 10, 20, 50, 100\}$ e a sobrecarga gerada pelas trocas de contexto.
 
 ---
 
