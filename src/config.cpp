@@ -26,6 +26,8 @@ ConfiguracaoSimulador ConfiguracaoSimulador::parse(int argc, char* argv[]) {
             cfg.custoTroca = std::stoul(argv[++i]);
         } else if (arg == "--aging" && i + 1 < argc) {
             cfg.intervaloAging = std::stoul(argv[++i]);
+        } else if (arg == "--perfil") {
+            cfg.modoPerfil = true;
         } else if (arg == "--saida" && i + 1 < argc) {
             cfg.dirSaida = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
@@ -40,6 +42,7 @@ ConfiguracaoSimulador ConfiguracaoSimulador::parse(int argc, char* argv[]) {
                       << "  --penalidade-falta <C>  Custo da falta de pagina em ciclos (padrao: 50)\n"
                       << "  --custo-troca <C>       Custo de troca de contexto em ciclos (padrao: 5)\n"
                       << "  --aging <C>             Intervalo de envelhecimento em ciclos (padrao: 50)\n"
+                      << "  --perfil                Modo perfilamento: mede instrucoes executadas (.estimate)\n"
                       << "  --saida <dir>           Diretorio de saida de relatorios/logs\n";
             std::exit(0);
         } else if (arg.rfind("--", 0) != 0) {

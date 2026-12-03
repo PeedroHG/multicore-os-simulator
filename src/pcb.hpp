@@ -45,6 +45,7 @@ struct PCB {
     uint64_t cicloInicio = 0;
     uint64_t cicloFim = 0;
     uint64_t ultimoEntrouPronto = 0;
+    bool jaDespachado = false;
 
     uint64_t ciclosEspera = 0;
     uint64_t ciclosExecucao = 0;

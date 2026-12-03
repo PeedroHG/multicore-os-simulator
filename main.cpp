@@ -2,15 +2,19 @@
 #include "src/kernel.hpp"
 #include "src/pcb.hpp"
 #include "src/mmu.hpp"
+#include "src/scheduler.hpp"
 #include "loader/parser.hpp"
 #include "loader/coletor.hpp"
 #include "loader/reporter.hpp"
 #include "src/memory.hpp"
 #include "src/defines.hpp"
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
 
 static const char* nomeEstado(EstadoProcesso e) {
     switch (e) {
@@ -23,14 +27,145 @@ static const char* nomeEstado(EstadoProcesso e) {
     return "?";
 }
 
+static std::string escaparCSV(const std::string& s) {
+    if (s.find_first_of(",\"\n\r") == std::string::npos) {
+        return s;
+    }
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\"\"";
+        else out += c;
+    }
+    out += "\"";
+    return out;
+}
+
+static int executarModoPerfil(const ConfiguracaoSimulador& cfg) {
+    struct LinhaPerfil {
+        std::string arquivo;
+        std::size_t estaticas;
+        uint32_t executadas;
+        std::string estado;
+        std::string diretiva;
+    };
+
+    std::vector<LinhaPerfil> resultados;
+    for (const std::string& caminho : cfg.arquivosJobs) {
+        JobData job;
+        if (!JobParser::carregarArquivo(caminho, job)) {
+            std::cerr << "[AVISO] Falha ao ler arquivo de job no perfilamento: " << caminho << "\n";
+            continue;
+        }
+
+        MMU mmu(PoliticaSubstituicao::FIFO, 4064, 0);
+        mmu.setRegistrarRastro(false);
+        Kernel k(1, 0);
+        k.conectarMMU(&mmu);
+
+        auto pcb = std::make_unique<PCB>(1, caminho);
+        pcb->contexto.PC = 0x000;
+        PCB* ref = pcb.get();
+
+        try {
+            mmu.carregarProcesso(*pcb, job);
+            k.admitirProcesso(std::move(pcb));
+            k.rodarSimulacao();
+        } catch (const std::exception& e) {
+            std::cerr << "[AVISO] Erro ao perfilar " << caminho << ": " << e.what() << "\n";
+            continue;
+        }
+
+        const uint32_t estSugerida = std::max<uint32_t>(1U, ref->instrucoesExecutadas);
+        resultados.push_back({
+            caminho,
+            job.instrucoes.size(),
+            ref->instrucoesExecutadas,
+            nomeEstado(ref->estado),
+            ".estimate " + std::to_string(estSugerida)
+        });
+    }
+
+    if (resultados.empty()) {
+        std::cerr << "[ERRO] Nenhum job valido pode ser perfilado.\n";
+        return 1;
+    }
+
+    std::size_t colArq = 38;
+    for (const auto& r : resultados) {
+        if (r.arquivo.size() + 2 > colArq) {
+            colArq = r.arquivo.size() + 2;
+        }
+    }
+
+    std::ostringstream logStream;
+    logStream << "==================================================================================\n";
+    logStream << "  SIMULADOR RISC MULTICORE - MODO DE PERFILAMENTO (--perfil)\n";
+    logStream << "==================================================================================\n";
+    logStream << std::left
+              << std::setw(static_cast<int>(colArq)) << "Arquivo"
+              << std::setw(12) << "Estaticas"
+              << std::setw(13) << "Executadas"
+              << std::setw(13) << "Estado"
+              << "Diretiva Sugerida\n";
+    logStream << "----------------------------------------------------------------------------------\n";
+    for (const auto& r : resultados) {
+        logStream << std::left
+                  << std::setw(static_cast<int>(colArq)) << r.arquivo
+                  << std::setw(12) << r.estaticas
+                  << std::setw(13) << r.executadas
+                  << std::setw(13) << r.estado
+                  << r.diretiva << "\n";
+    }
+    logStream << "==================================================================================\n";
+
+    std::cout << logStream.str();
+
+    std::error_code ec;
+    std::filesystem::create_directories(cfg.dirSaida, ec);
+    const std::string caminhoCsv = cfg.dirSaida + "/perfil.csv";
+    const std::string caminhoLog = cfg.dirSaida + "/perfil.log";
+
+    std::ofstream csvOut(caminhoCsv, std::ios::trunc);
+    if (csvOut) {
+        csvOut << "arquivo,instrucoes_estaticas,instrucoes_executadas,estado,diretiva_sugerida\n";
+        for (const auto& r : resultados) {
+            csvOut << escaparCSV(r.arquivo) << ','
+                   << r.estaticas << ','
+                   << r.executadas << ','
+                   << r.estado << ','
+                   << r.diretiva << '\n';
+        }
+    } else {
+        std::cerr << "[AVISO] Nao foi possivel salvar " << caminhoCsv << "\n";
+    }
+
+    std::ofstream logOut(caminhoLog, std::ios::trunc);
+    if (logOut) {
+        logOut << logStream.str();
+    } else {
+        std::cerr << "[AVISO] Nao foi possivel salvar " << caminhoLog << "\n";
+    }
+
+    std::cout << "[PERFIL] Relatorios salvos em " << caminhoCsv << " e " << caminhoLog << "\n";
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     // 1. Faz o parse dos argumentos do terminal
     ConfiguracaoSimulador cfg = ConfiguracaoSimulador::parse(argc, argv);
+    if (cfg.modoPerfil) {
+        return executarModoPerfil(cfg);
+    }
+
     cfg.imprimir();
 
-    // 2. Inicializa o gerenciador de memória paginada (MMU real, Pessoa 2)
+    // 2. Valida politica/modo de escalonamento e inicializa a MMU real (Pessoa 2)
+    Politica polEsc;
+    Modo modoEsc;
     std::unique_ptr<MMU> mmu;
     try {
+        polEsc = Scheduler::politicaDeTexto(cfg.politica);
+        modoEsc = Scheduler::modoDeTexto(cfg.modo);
         mmu = std::make_unique<MMU>(MMU::politicaDeTexto(cfg.substituicao),
                                     cfg.numMolduras, cfg.penalidadeFalta);
     } catch (const std::exception& e) {
@@ -38,8 +173,14 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 3. Inicializa o Kernel com o numero de nucleos configurado e liga a MMU
+    // 3. Inicializa o Kernel com o numero de nucleos configurado, escalonador e MMU
     Kernel kernel(cfg.numCores, cfg.custoTroca);
+    try {
+        kernel.configurarEscalonador(polEsc, modoEsc, cfg.quantum, cfg.intervaloAging);
+    } catch (const std::exception& e) {
+        std::cerr << "[ERRO] " << e.what() << "\n";
+        return 1;
+    }
     kernel.conectarMMU(mmu.get());
 
     // 4. Carga do Lote fechado no tick t=0 (regra estrita do PDF): a imagem de
@@ -55,7 +196,19 @@ int main(int argc, char* argv[]) {
             continue;
         }
 
-        auto pcb = std::make_unique<PCB>(pid, caminho);
+        const int prio = job.temPrioridade ? job.prioridade : 0;
+        const uint32_t est = (job.temEstimativa && job.estimativa > 0)
+                                 ? job.estimativa
+                                 : static_cast<uint32_t>(job.instrucoes.size());
+        if (polEsc == Politica::SJN && !job.temEstimativa) {
+            std::cerr << "[AVISO] Job sem diretiva .estimate (" << caminho
+                      << "); usando instrucoes estaticas (" << est << ") como estimativa.\n";
+        }
+
+        auto pcb = std::make_unique<PCB>(pid, caminho, prio, est);
+        pcb->prioridadeBase = prio;
+        pcb->prioridadeEfetiva = prio;
+        pcb->estimativa = est;
         pcb->contexto.PC = 0x000; // PC logico: todo processo comeca em 0
         try {
             mmu->carregarProcesso(*pcb, job);
@@ -64,7 +217,8 @@ int main(int argc, char* argv[]) {
             continue;
         }
 
-        std::cout << "  -> Processo " << pcb->pid << " admitido (" << pcb->nomeArquivo << ")\n";
+        std::cout << "  -> Processo " << pcb->pid << " admitido (" << pcb->nomeArquivo
+                  << ", prio=" << pcb->prioridadeBase << ", est=" << pcb->estimativa << ")\n";
         kernel.admitirProcesso(std::move(pcb));
     }
 
@@ -112,7 +266,7 @@ int main(int argc, char* argv[]) {
     ce.modo = cfg.modo;
     ce.substituicao = cfg.substituicao;
     ce.nucleos = static_cast<uint32_t>(cfg.numCores);
-    ce.quantum = (cfg.modo == "p") ? cfg.quantum : 0;
+    ce.quantum = (modoEsc == Modo::PREEMPTIVO) ? std::max<uint32_t>(1U, cfg.quantum) : 0;
     ce.molduras = cfg.numMolduras;
     ce.penalidadeFalta = cfg.penalidadeFalta;
     ce.custoTroca = cfg.custoTroca;

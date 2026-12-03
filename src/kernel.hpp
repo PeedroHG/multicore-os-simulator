@@ -4,6 +4,7 @@
 #include "cpu/cpu.hpp"
 #include "pcb.hpp"
 #include "mmu.hpp"
+#include "scheduler.hpp"
 #include <vector>
 #include <cstdint>
 #include <memory>
@@ -34,9 +35,11 @@ private:
     uint32_t custoTrocaContexto;
     uint32_t limiteInstrucoesPorJob;
 
-    // Métricas por núcleo (Pessoa 4) e último PID despachado em cada núcleo
+    // Métricas por núcleo (Pessoa 4) e controle de troca de contexto
     std::vector<ContadoresNucleo> contadoresNucleo;
     std::vector<int> ultimoPidNucleo;
+    std::vector<uint32_t> ciclosTrocaRestantes;
+    std::vector<bool> houvePreempcaoNucleo;
 
     // Linha do tempo de ocupação (E5). segmentoAberto[k] = índice em `segmentos` ou -1.
     std::vector<SegmentoNucleo> segmentos;
@@ -45,8 +48,8 @@ private:
     /** Fecha o segmento aberto do núcleo. Chamar também ao PREEMPTAR (devolver à fila). */
     void fecharSegmento(int nucleo, uint64_t tick);
 
-    // Fila de processos gerenciada pelo Kernel
-    std::vector<PCB*> processosProntos;
+    // Escalonador de processos (Pessoa 3) e posse dos PCBs
+    Scheduler scheduler;
     std::vector<std::unique_ptr<PCB>> todosProcessos;
 
     // Gerenciador de memória (opcional; nullptr = modo legado sem MMU)
@@ -60,6 +63,14 @@ public:
 
     /** Conecta a MMU a todos os núcleos (endereços passam a ser lógicos). */
     void conectarMMU(InterfaceMMU* m);
+
+    /** Configura a política, o modo, o quantum e o intervalo de aging do escalonador. */
+    void configurarEscalonador(Politica pol,
+                               Modo modo,
+                               uint32_t quantum = 10,
+                               uint32_t intervaloAging = 50);
+    const Scheduler& getScheduler() const { return scheduler; }
+
     const std::vector<std::unique_ptr<PCB>>& getProcessos() const { return todosProcessos; }
 
     // Getters de estado

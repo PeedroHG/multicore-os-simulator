@@ -15,6 +15,7 @@ struct ConfiguracaoSimulador {
     uint32_t penalidadeFalta = 50;
     uint32_t custoTroca = 5;
     uint32_t intervaloAging = 50;
+    bool modoPerfil = false;
     std::string dirSaida = "output";
     std::vector<std::string> arquivosJobs;
 

@@ -1,28 +1,44 @@
 #include "kernel.hpp"
 #include <iostream>
 #include <algorithm>
+#include <stdexcept>
 
 Kernel::Kernel(int nCores, uint32_t custoTroca, uint32_t limiteInst)
     : numCores(std::max(1, nCores)),
       tickGlobal(0),
       custoTrocaContexto(custoTroca),
-      limiteInstrucoesPorJob(limiteInst) {
-    // Inicializa o vetor de núcleos dando o ID para cada um
+      limiteInstrucoesPorJob(limiteInst),
+      scheduler(Politica::FCFS, Modo::NAO_PREEMPTIVO, 10, 50) {
     cores.reserve(numCores);
     for (int i = 0; i < numCores; ++i) {
         cores.emplace_back(i);
     }
     contadoresNucleo.assign(numCores, ContadoresNucleo{});
     ultimoPidNucleo.assign(numCores, -1);
+    ciclosTrocaRestantes.assign(numCores, 0);
+    houvePreempcaoNucleo.assign(numCores, false);
     segmentoAberto.assign(numCores, -1);
 }
 
-void Kernel::admitirProcesso(std::unique_ptr<PCB> pcb) {
-    pcb->cicloChegada = tickGlobal;
-    pcb->ultimoEntrouPronto = tickGlobal;
-    pcb->estado = EstadoProcesso::PRONTO;
+void Kernel::configurarEscalonador(Politica pol,
+                                   Modo modo,
+                                   uint32_t quantum,
+                                   uint32_t intervaloAging) {
+    std::vector<PCB*> jaNaFila = scheduler.getFila();
+    scheduler = Scheduler(pol, modo, quantum, intervaloAging);
+    if (tickGlobal == 0) {
+        for (PCB* p : jaNaFila) {
+            scheduler.admitir(p, 0);
+        }
+    }
+}
 
-    processosProntos.push_back(pcb.get());
+void Kernel::admitirProcesso(std::unique_ptr<PCB> pcb) {
+    if (!pcb) {
+        throw std::invalid_argument("Kernel::admitirProcesso: PCB nulo");
+    }
+    pcb->cicloChegada = tickGlobal;
+    scheduler.admitir(pcb.get(), tickGlobal);
     todosProcessos.push_back(std::move(pcb));
 }
 
@@ -41,25 +57,24 @@ void Kernel::fecharSegmento(int nucleo, uint64_t tick) {
 }
 
 void Kernel::encerrarProcesso(CPU& core, PCB* pcb, EstadoProcesso estadoFinal, uint64_t cicloFim) {
+    const int idx = static_cast<int>(&core - cores.data());
     pcb->estado = estadoFinal;
     pcb->cicloFim = cicloFim;
     if (mmu) {
         mmu->liberarProcesso(*pcb); // devolve as molduras ao terminar/abortar
     }
-    fecharSegmento(static_cast<int>(&core - cores.data()), cicloFim);
+    fecharSegmento(idx, cicloFim);
+    houvePreempcaoNucleo[idx] = false;
     core.desalocarProcesso();
 }
 
 bool Kernel::temProcessosAtivos() const {
-    // Verifica se ainda há alguém na fila de prontos
-    if (!processosProntos.empty()) {
+    if (!scheduler.vazio()) {
         return true;
     }
 
-    // Ou se algum núcleo ainda está ocupado trabalhando (ou em stall de uma
-    // falta de página gerada pelo HALT do último processo)
-    for (const auto& core : cores) {
-        if (!core.estaLivre() || core.emStall()) {
+    for (int k = 0; k < numCores; ++k) {
+        if (!cores[k].estaLivre() || cores[k].emStall() || ciclosTrocaRestantes[k] > 0) {
             return true;
         }
     }
@@ -69,49 +84,84 @@ bool Kernel::temProcessosAtivos() const {
 
 // Executa 1 ciclo de clock global em lockstep
 void Kernel::executarPasso() {
-    // 2. Itera por cada núcleo de 0 até numCores - 1 de forma síncrona
+    const uint32_t qEf = std::max<uint32_t>(1U, scheduler.getQuantum());
+    std::vector<PCB*> preemptadosNoTick;
+
+    auto preemptarNoNucleo = [&](int idx, CPU& core, PCB* proc) {
+        core.salvarContexto(*proc);
+        fecharSegmento(idx, tickGlobal + 1);
+        core.desalocarProcesso();
+        proc->estado = EstadoProcesso::PRONTO;
+        proc->quantumUsado = 0;
+        houvePreempcaoNucleo[idx] = true;
+        preemptadosNoTick.push_back(proc);
+    };
+
+    // Itera por cada núcleo de 0 até numCores - 1 de forma síncrona
     for (int i = 0; i < numCores; ++i) {
         CPU& core = cores[i];
 
-        // Se o núcleo está em stall (espera de memória/disco), apenas decrementa o tempo
+        // a) Núcleo cumprindo ciclos restantes de troca de contexto
+        if (ciclosTrocaRestantes[i] > 0) {
+            ciclosTrocaRestantes[i]--;
+            contadoresNucleo[i].ciclosTroca++;
+            continue;
+        }
+
+        // b) Núcleo em stall (espera de memória/disco)
         if (core.emStall()) {
             core.decrementarStall();
             if (PCB* p = core.getProcessoAtual()) {
                 p->ciclosStall++;
                 contadoresNucleo[i].ciclosStall++;
-                if (!core.emStall() && core.isHalted()) {
-                    core.salvarContexto(*p);
-                    encerrarProcesso(core, p, EstadoProcesso::FINALIZADO, tickGlobal + 1);
+                if (!core.emStall()) {
+                    if (core.isHalted()) {
+                        core.salvarContexto(*p);
+                        encerrarProcesso(core, p, EstadoProcesso::FINALIZADO, tickGlobal + 1);
+                    } else if (scheduler.devePreemptar(*p)) {
+                        preemptarNoNucleo(i, core, p);
+                    } else if (scheduler.getModo() == Modo::PREEMPTIVO && p->quantumUsado >= qEf) {
+                        p->quantumUsado = 0;
+                    }
                 }
             }
             continue;
         }
 
-        // Se o núcleo está livre, tenta pegar o próximo processo da fila de prontos
-        if (core.estaLivre() && !processosProntos.empty()) {
-            PCB* proximo = processosProntos.front();
-            processosProntos.erase(processosProntos.begin());
+        // c) Núcleo livre: despacha o próximo processo da fila de prontos
+        if (core.estaLivre() && !scheduler.vazio()) {
+            PCB* proximo = scheduler.proximo(tickGlobal);
+            if (proximo != nullptr) {
+                if (!proximo->jaDespachado) {
+                    proximo->jaDespachado = true;
+                    proximo->cicloInicio = tickGlobal;
+                }
 
-            // Se for a primeira vez que o processo roda, registra o início
-            if (proximo->cicloInicio == 0 && tickGlobal > 0) {
-                proximo->cicloInicio = tickGlobal;
+                contadoresNucleo[i].despachos++;
+                if (houvePreempcaoNucleo[i] &&
+                    ultimoPidNucleo[i] != -1 &&
+                    ultimoPidNucleo[i] != proximo->pid) {
+                    contadoresNucleo[i].trocasContexto++;
+                    proximo->trocasContexto++;
+                    ciclosTrocaRestantes[i] = custoTrocaContexto;
+                }
+                houvePreempcaoNucleo[i] = false;
+                ultimoPidNucleo[i] = proximo->pid;
+
+                segmentos.push_back({i, proximo->pid, tickGlobal, tickGlobal});
+                segmentoAberto[i] = static_cast<int>(segmentos.size()) - 1;
+
+                core.restaurarContexto(*proximo);
+
+                if (ciclosTrocaRestantes[i] > 0) {
+                    ciclosTrocaRestantes[i]--;
+                    contadoresNucleo[i].ciclosTroca++;
+                    continue;
+                }
             }
-
-            // Métricas: despacho e troca de contexto (só conta quando o PID muda no núcleo)
-            contadoresNucleo[i].despachos++;
-            if (ultimoPidNucleo[i] != proximo->pid) {
-                contadoresNucleo[i].trocasContexto++;
-                proximo->trocasContexto++;
-            }
-            ultimoPidNucleo[i] = proximo->pid;
-
-            segmentos.push_back({i, proximo->pid, tickGlobal, tickGlobal});
-            segmentoAberto[i] = static_cast<int>(segmentos.size()) - 1;
-
-            core.restaurarContexto(*proximo);
         }
 
-        // Se o núcleo tem um processo alocado, executa 1 instrução
+        // d) Núcleo com processo alocado: executa 1 instrução
         if (!core.estaLivre()) {
             PCB* atual = core.getProcessoAtual();
             atual->ciclosExecucao++;
@@ -135,15 +185,16 @@ void Kernel::executarPasso() {
                 const uint32_t penalidade = core.getUltimaPenalidade();
 
                 if (penalidade > 0) {
-                    // Se houve falta de página (inclusive na busca do HALT),
-                    // o processo permanece no núcleo mantendo suas molduras
-                    // alocadas até o término dos ciclos de stall.
                     core.adicionarStall(penalidade);
                 } else if (core.isHalted()) {
                     core.salvarContexto(*atual);
                     encerrarProcesso(core, atual, EstadoProcesso::FINALIZADO, tickGlobal + 1);
+                } else if (scheduler.devePreemptar(*atual)) {
+                    preemptarNoNucleo(i, core, atual);
+                } else if (scheduler.getModo() == Modo::PREEMPTIVO && atual->quantumUsado >= qEf) {
+                    atual->quantumUsado = 0;
                 }
-            } catch (const std::exception& e) {
+            } catch (const std::exception&) {
                 // Erro em tempo de execução (ex: opcode inválido ou SEGFAULT da MMU)
                 core.salvarContexto(*atual);
                 encerrarProcesso(core, atual, EstadoProcesso::ABORTADO, tickGlobal + 1);
@@ -151,14 +202,21 @@ void Kernel::executarPasso() {
         }
     }
 
-    // Tempo de espera (TE_i): só quem continua na fila de prontos DEPOIS do despacho
-    // deste tick esperou; quem foi despachado agora já executou neste mesmo tick.
-    // (Contar antes do despacho somava +1 em todo processo: TE + exec + stall > cicloFim.)
-    for (PCB* pcb : processosProntos) {
+    // 1) Tempo de espera (TE_i): somente processos que permaneceram na fila neste tick
+    for (PCB* pcb : scheduler.getFila()) {
         pcb->ciclosEspera++;
     }
 
+    // 2) Avança o relógio global
     tickGlobal++;
+
+    // 3) Envelhecimento na fila de prontos
+    scheduler.envelhecer(tickGlobal);
+
+    // 4) Devolve os processos preemptados neste tick
+    for (PCB* p : preemptadosNoTick) {
+        scheduler.devolver(p, tickGlobal);
+    }
 }
 
 void Kernel::rodarSimulacao() {
