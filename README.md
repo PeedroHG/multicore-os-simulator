@@ -1,138 +1,111 @@
-# Simulador RISC 16-bits com Processamento Batch
-![C++](https://img.shields.io/badge/Linguagem-C++-green.svg)
-![Make](https://img.shields.io/badge/Compilacao-Make-orange)
-  
+# Simulador de Arquitetura Multicore RISC 16-bits
 
+Simulador determinístico de sistema operacional e arquitetura multicore em **C++17**, desenvolvido para a disciplina de Sistemas Operacionais (DECOM-DV / CEFET-MG). O projeto estende o simulador *single-core* original (`v1-baseline`) com execução em passo sincronizado (*lockstep*) sobre $n$ núcleos, memória virtual paginada sob demanda (modelo Tanenbaum), quatro políticas de escalonamento em modos não-preemptivo e preemptivo e coleta formal de métricas.
 
---- 
+## Arquitetura e funcionalidades
 
-Simulador de uma máquina **RISC de 16 bits**, desenvolvido em **C++17**
-para a disciplina de Sistemas Operacionais.
+- **CPU RISC de 16 bits:** 8 registradores gerais (`R0`–`R7`), `PC` lógico inicializado em `0x000`, `IR`, `RegisterBank`, `ULA` e `ControlUnit` desacoplada da memória física.
+- **Kernel *Lockstep* (`src/kernel.*`):** coordena $n$ núcleos (`--cores`) com relógio central único (`tickGlobal`), salvamento e restauração de contexto (`CPUContext` no `PCB`), custo configurável de troca de contexto (`--custo-troca`, padrão `5` ciclos) e proteção contra laços infinitos.
+- **Gerenciamento de Memória (`src/mmu.*`, `src/defines.hpp`, `src/memory.*`):**
+  - Memória principal unificada de `65.536` palavras de 16 bits (`512` palavras / `32` molduras reservadas ao SO).
+  - Endereçamento lógico de 12 bits (`[11:4]` página de 8 bits | `[3:0]` deslocamento de 4 bits; páginas de 16 palavras) e físico de 16 bits (`[15:4]` moldura de 12 bits | `[3:0]` deslocamento).
+  - Paginação sob demanda com Disco Virtual por processo, *dirty bit* com *write-back*, detecção de `SEGFAULT` acima de `0x0FFF`, penalidade de falta configurável (`--penalidade-falta`, padrão `50` ciclos + `50` no *write-back*) e políticas globais **FIFO** e **LRU** exato.
+  - Exportação de rastro (`referencias_memoria.csv`) para comparação offline com o algoritmo ótimo de Belady (`scripts/opt_belady.py`).
+- **Escalonamento (`src/scheduler.*`):**
+  - Lote fechado: todos os programas são carregados do disco em `t = 0`; admissões posteriores lançam erro lógico.
+  - Políticas **FCFS**, **SJN** (com **SRTF** no modo preemptivo), **Round Robin (`rr`)** e **Prioridade (`prio`)** com *Round Robin* por faixa e envelhecimento (*aging*).
+  - Modos **não-preemptivo (`np`)** e **preemptivo (`p`)** com *quantum* de execução efetiva (`--quantum`).
+  - Suporte às diretivas `.priority N` (maior valor = maior prioridade) e `.estimate N`, além do modo de perfilamento (`--perfil`).
+- **Métricas e Logs (`loader/metrics.*`, `loader/coletor.*`, `loader/reporter.*`):**
+  - Gera `processos.csv`, `nucleos.csv`, `resumo.csv`, `timeline.csv`, `memoria.csv`, `referencias_memoria.csv` e `execucao.log` no diretório passado em `--saida`.
+  - Calcula Tempo Médio de Espera (TME), Tempo Médio de Retorno (TMR), *makespan*, utilização média e útil da CPU, eficiência por núcleo, *throughput*, *speedup* e verificação automática de consistência.
 
-O projeto implementa uma CPU modular, memória RAM, processamento em lote
-(*batch*), loader, clock, métricas e execução de programas em Assembly.
+## Estrutura do projeto
 
-### Características
-
--   Arquitetura RISC de 16 bits
--   8 registradores gerais (`R0`--`R7`)
--   Registradores `PC` e `IR`
--   Memória de 65.536 palavras de 16 bits
-    -   Área protegida do sistema: `0x0000`--`0x01FF`
-    -   Área de usuário a partir de `0x0200`
--   Execução sequencial de Jobs
--   Simulação de clock e acessos à RAM/disco
--   Geração de métricas em `output.dat`
-
-### Documentação
-
-- [Documentação Final](docs/SO_Documentação.pdf)
-- [Manual da Máquina — Assembly](docs/SO_ManualAssembly.pdf)
-
-
-##  Estrutura
-
-``` text
+```text
 .
-├── docs/           # Documentação
-├── loader/         # Batch, clock, parser, métricas e relatório
+├── artigo/          # Artigo científico no template IEEEtran (LaTeX + figuras/tabelas)
+├── artigo.pdf       # Versão compilada do artigo científico
+├── docs/            # Documentação e manual da máquina Assembly RISC 16-bits
+├── loader/          # Parser de jobs/diretivas, RAMLoader, coletor, métricas e reporter
+├── scripts/         # Geração/validação de lotes, benchmarks E1-E5, OPT de Belady e gráficos
 ├── src/
-│   ├── cpu/        # CPU, ULA, controle e registradores
-│   ├── memory.*    # Memória principal
-│   └── so.*        # Sistema
-├── tests/          # Testes
-├── main.cpp
-├── Makefile
-├── output.dat
-└── simulador
+│   ├── cpu/         # CPU, ControlUnit, ULA, RegisterBank e testes unitários da CPU
+│   ├── config.*     # Parser da linha de comando (CLI)
+│   ├── defines.hpp  # Opcodes, constantes de RAM e funções de fatiamento de bits da MMU
+│   ├── kernel.*     # Kernel multicore em lockstep
+│   ├── memory.*     # RAM física (64K palavras) e acesso legado
+│   ├── mmu.*        # MMU paginada sob demanda (FIFO / LRU) e MMUProvisoria
+│   ├── pcb.hpp      # Process Control Block e entradas da tabela de páginas
+│   └── scheduler.*  # Políticas de escalonamento e aging
+├── tests/           # Suítes de teste (MMU, escalonador, métricas, multicore) e lotes
+├── main.cpp         # Ponto de entrada do simulador e modo --perfil
+└── Makefile         # Compilação, testes, validação de lotes, benchmarks e artigo
 ```
 
+## Instruções da ISA e diretivas de job
 
-## Instruções
+| Instrução | Opcode | Descrição |
+| :--- | :---: | :--- |
+| `LOAD` | `0x1` | Carrega dado da memória para registrador |
+| `ADD` | `0x2` | Soma entre registradores |
+| `STORE` | `0x3` | Armazena registrador na memória |
+| `SUB` | `0x4` | Subtração entre registradores |
+| `AND` | `0x5` | AND bit a bit |
+| `OR` | `0x6` | OR bit a bit |
+| `BEQ` | `0x7` | Desvio condicional se registradores forem iguais |
+| `JUMP` | `0x8` | Salto incondicional (12 bits) |
+| `HALT` | `0xF` | Encerra o processo |
 
-  Instrução     Opcode Descrição
-  ----------- -------- ---------------------
-  `LOAD`         `0x1` Carrega da memória
-  `ADD`          `0x2` Soma
-  `STORE`        `0x3` Armazena na memória
-  `SUB`          `0x4` Subtração
-  `AND`          `0x5` AND bit a bit
-  `OR`           `0x6` OR bit a bit
-  `BEQ`          `0x7` Desvio condicional
-  `JUMP`         `0x8` Salto incondicional
-  `HALT`         `0xF` Finaliza o Job
+Diretivas suportadas nos arquivos `.txt` de programas: `.text`, `.data`, `.priority N` e `.estimate N`. Consulte [docs/SO_ManualAssembly.pdf](docs/SO_ManualAssembly.pdf) para detalhes da codificação.
 
+## Compilação e uso
 
-## Execução
-Este projeto utiliza o **Make** para gerenciar o fluxo de build e testes.
+Requisitos: `g++` com suporte a C++17 e GNU Make (para os gráficos: Python 3 com `pip install -r scripts/requirements.txt`; para o artigo: `pdflatex` e `bibtex`).
 
-### Compilar
-
-``` bash
-make
+```bash
+make                # Compila ./simulador
+make run            # Compila e executa o lote de jobs padrão
+make test           # Compila e executa todas as 10 suítes de teste
+make validar_lotes  # Valida os 30 jobs de tests/lotes/ contra perfil_esperado.csv
+make clean          # Remove binários e arquivos temporários de build/saída
 ```
 
-### Executar
+Exemplo de execução direta:
 
-``` bash
-make run
+```bash
+./simulador --cores 4 --politica rr --modo p --quantum 10 --substituicao lru --molduras 16 --saida output/ex tests/lotes/cpu_bound/*.txt
 ```
 
-### Testes
-Para executar toda a suíte de testes:
-``` bash
-make test
+### Opções da CLI
+
+| Opção | Padrão | Descrição |
+| :--- | :---: | :--- |
+| `--cores <N>` | `4` | Número de núcleos de CPU |
+| `--politica <alg>` | `fcfs` | Algoritmo: `fcfs`, `sjn`, `rr`, `prio` |
+| `--modo <np\|p>` | `np` | Não-preemptivo (`np`) ou preemptivo (`p`) |
+| `--quantum <Q>` | `10` | Fatia de tempo em ciclos de execução efetiva |
+| `--substituicao <alg>` | `fifo` | Política da MMU: `fifo` ou `lru` |
+| `--molduras <M>` | `16` | Molduras de usuário disponíveis na RAM (1 a 4064) |
+| `--penalidade-falta <C>` | `50` | Latência de falta de página em ciclos |
+| `--custo-troca <C>` | `5` | Sobrecarga de troca de contexto em ciclos |
+| `--aging <C>` | `50` | Intervalo de envelhecimento na política `prio` |
+| `--perfil` | — | Executa cada job isoladamente para sugerir `.estimate` |
+| `--saida <dir>` | `output` | Diretório de saída para CSVs e `execucao.log` |
+
+### Benchmarks e artigo científico
+
+```bash
+pip install -r scripts/requirements.txt
+make benchmark      # Executa os experimentos E1-E5 + baseline v1 e gera figuras
+make experimento_e4 # Executa apenas o Experimento E4 (FIFO vs LRU vs OPT)
+make graficos       # Regenera as figuras a partir dos resultados salvos
+make artigo         # Compila artigo/artigo.tex e salva ./artigo.pdf
 ```
 
-Para executar testes de módulos específicos:
-``` bash
-make test_ula
-make test_registers
-make test_control_unit
-make test_cpu
-make test_memoria
-make test_cpu_memoria
-```
+## Equipe (DECOM-DV / CEFET-MG)
 
-### Limpar
-Para remover arquivos compilados e temporários:
-``` bash
-make clean
-```
-
-Para consultar todos os comandos disponíveis:
-
-``` bash
-make help
-```
-
-## Jobs
-
-Os programas executados pelo simulador são representados por arquivos .txt compostos por instruções hexadecimais de 16 bits. Os endereços carregados em memória são relativos à base de usuário (0x0200).
-
-Exemplo:
-
-``` text
-100A
-110B
-2201
-320C
-F000
-
-.data
-0A 0005
-0B 0007
-0C 0000
-```
-
-Os endereços dos Jobs são relativos à base `0x0200`.
-
-Consulte o [Manual da Máquina --- Assembly](docs/SO_ManualAssembly.pdf)
-para o formato completo dos programas e a codificação das instruções.
-
-## Colaboradores
-
- ![Contributors](https://readme-contribs.as93.net/contributors/msjujubr/OperationalSystem)
-
-
-------------------------------------------------------------------------
+- Pedro Henrique Galvão
+- João Paulo Cruz de Faria
+- Igor Peixoto Rodrigues
+- Otávio Hiratsuka

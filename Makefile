@@ -207,7 +207,7 @@ validar_lotes: $(TARGET)
 
 # Bateria completa (E1, E2, E3, E5, baseline v1, E4) + figuras em output/graficos/.
 # O 'tr' remove CRLF caso o script tenha sido baixado com fim de linha do Windows.
-PYTHON_GRAFICOS := $(shell if python3 -c "import matplotlib, seaborn, pandas, numpy" >/dev/null 2>&1; then echo python3; elif [ -x "/mnt/c/Users/jao/AppData/Local/Python/bin/python.exe" ]; then echo "/mnt/c/Users/jao/AppData/Local/Python/bin/python.exe"; else echo python3; fi)
+PYTHON_GRAFICOS := $(shell if command -v python3 >/dev/null 2>&1 && python3 -c "import matplotlib, seaborn, pandas, numpy" >/dev/null 2>&1; then echo python3; elif command -v python >/dev/null 2>&1 && python -c "import matplotlib, seaborn, pandas, numpy" >/dev/null 2>&1; then echo python; else echo python3; fi)
 
 benchmark: $(TARGET) checar_graficos
 	@mkdir -p $(BUILD_DIR)
@@ -244,14 +244,8 @@ artigo:
 		(cd artigo && pdflatex -interaction=nonstopmode artigo.tex && bibtex artigo && pdflatex -interaction=nonstopmode artigo.tex && pdflatex -interaction=nonstopmode artigo.tex && cd .. && cp artigo/artigo.pdf ./artigo.pdf); \
 	elif command -v tectonic >/dev/null 2>&1; then \
 		(cd artigo && tectonic artigo.tex && cd .. && cp artigo/artigo.pdf ./artigo.pdf); \
-	elif [ -x "/mnt/c/Users/jao/.local/bin/tectonic.exe" ]; then \
-		(cd artigo && /mnt/c/Users/jao/.local/bin/tectonic.exe artigo.tex && cd .. && cp artigo/artigo.pdf ./artigo.pdf); \
-	elif [ -f artigo/typst ]; then \
-		./artigo/typst compile artigo/artigo.typ artigo.pdf; \
-	elif command -v typst >/dev/null 2>&1; then \
-		typst compile artigo/artigo.typ artigo.pdf; \
 	else \
-		echo "Erro: nem pdflatex, tectonic nem typst foram encontrados para compilar o artigo."; exit 1; \
+		echo "Erro: nem pdflatex nem tectonic foram encontrados para compilar o artigo."; exit 1; \
 	fi
 	@cp -f artigo.pdf artigo/artigo.pdf 2>/dev/null || true
 	@echo "==> Artigo gerado com sucesso: ./artigo.pdf"
