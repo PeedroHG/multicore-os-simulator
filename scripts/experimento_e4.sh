@@ -58,7 +58,7 @@ python3 scripts/opt_belady.py \
     --diretorio-e4 "$DIR_E4" \
     --molduras 4 6 8 12 16 24 32 \
     --saida-csv "$DIR_E4/tabela_e4_singlecore.csv" \
-    --saida-grafico "artigo/fig_e4_faltas" \
+    --saida-grafico "$DIR_E4/fig_e4_faltas" \
     --belady-classico
 
 python3 scripts/opt_belady.py \
@@ -70,5 +70,5 @@ python3 scripts/opt_belady.py \
 echo "================================================================"
 echo "  EXPERIMENTO E4 CONCLUÍDO COM SUCESSO!                         "
 echo "  Tabelas em: $DIR_E4/tabela_e4_*.csv                           "
-echo "  Gráficos em: artigo/fig_e4_faltas.{pdf,png}                   "
+echo "  Gráficos em: $DIR_E4/fig_e4_*.{pdf,png}                       "
 echo "================================================================"

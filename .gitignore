@@ -8,7 +8,6 @@ build/
 output.dat
 output/
 log/
-artigo/typst
 artigo/*.aux
 artigo/*.bbl
 artigo/*.blg

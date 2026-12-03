@@ -25,6 +25,7 @@ Simulador determinístico de sistema operacional e arquitetura multicore em **C+
 ```text
 .
 ├── artigo/          # Artigo científico no template IEEEtran (LaTeX + figuras/tabelas)
+├── artigo.pdf       # Versão compilada do artigo científico
 ├── docs/            # Documentação e manual da máquina Assembly RISC 16-bits
 ├── loader/          # Parser de jobs/diretivas, RAMLoader, coletor, métricas e reporter
 ├── scripts/         # Geração/validação de lotes, benchmarks E1-E5, OPT de Belady e gráficos
@@ -64,8 +65,10 @@ Requisitos: `g++` com suporte a C++17 e GNU Make (para os gráficos: Python 3 co
 
 ```bash
 make                # Compila ./simulador
+make run            # Compila e executa o lote de jobs padrão
 make test           # Compila e executa todas as 10 suítes de teste
 make validar_lotes  # Valida os 30 jobs de tests/lotes/ contra perfil_esperado.csv
+make clean          # Remove binários e arquivos temporários de build/saída
 ```
 
 Exemplo de execução direta:

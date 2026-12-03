@@ -244,12 +244,8 @@ artigo:
 		(cd artigo && pdflatex -interaction=nonstopmode artigo.tex && bibtex artigo && pdflatex -interaction=nonstopmode artigo.tex && pdflatex -interaction=nonstopmode artigo.tex && cd .. && cp artigo/artigo.pdf ./artigo.pdf); \
 	elif command -v tectonic >/dev/null 2>&1; then \
 		(cd artigo && tectonic artigo.tex && cd .. && cp artigo/artigo.pdf ./artigo.pdf); \
-	elif [ -f artigo/typst ]; then \
-		./artigo/typst compile artigo/artigo.typ artigo.pdf; \
-	elif command -v typst >/dev/null 2>&1; then \
-		typst compile artigo/artigo.typ artigo.pdf; \
 	else \
-		echo "Erro: nem pdflatex, tectonic nem typst foram encontrados para compilar o artigo."; exit 1; \
+		echo "Erro: nem pdflatex nem tectonic foram encontrados para compilar o artigo."; exit 1; \
 	fi
 	@cp -f artigo.pdf artigo/artigo.pdf 2>/dev/null || true
 	@echo "==> Artigo gerado com sucesso: ./artigo.pdf"
